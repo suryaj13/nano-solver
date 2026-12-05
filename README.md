@@ -25,6 +25,23 @@ So instead of searching, a solver *learns*. It plays the spot against itself, ov
 5. **Regret matching.** Next iteration, play each action in proportion to its positive regret.
 6. **Average.** The *average* strategy over all iterations converges to a Nash equilibrium. To measure how close it is, compute a best response for each player. **Exploitability** is how much that perfect counter-strategy wins, in % of the pot.
 
+## Why the game tree explodes
+
+**[▶ see it branch](https://suryaj13.github.io/nano-solver/tree.html)**
+
+![the flop tree, heads-up](assets/tree.png)
+
+The second page draws the real public game tree, ring by ring. One decision opens 3 or 4 options, each street deals up to 48 new cards, and a third player multiplies everything. The counter uses the same sizing rules as the solver's tree builder (a test checks they agree node for node). Bets are 33% and 75% of the pot on every street, raises are 60%, two raises are allowed per street, and stacks are 100bb:
+
+| decision nodes | river | turn | flop | preflop |
+|---|---:|---:|---:|---:|
+| heads-up | 24 | 12,120 | 3.38 million | 369 billion |
+| 3-way | 294 | 286,000 | 85.8 million | 9.08 trillion |
+
+A solver needs a strategy at every node **for every hand it could hold there** (1,326 preflop, 1,081 on the river). So heads-up from the flop is 3.65 billion info sets, and 3-way preflop is 9.8 quadrillion. Adding one more bet size multiplies the flop tree by 3 to 4. That's with only two sizes. Real no-limit lets you bet any amount.
+
+On a heads-up river, **solve this river tree** runs the real CFR on exactly the tree you drew, then redraws every line by how often equilibrium play actually reaches it. Most of the tree barely gets played: on the default tree, 21 of the 45 endings carry 99% of the action.
+
 ## Correctness: it gets the textbook answer
 
 The "Toy game" preset is the classic polarized river: OOP holds either the nuts or air, IP holds a bluff-catcher, and the bet is pot-sized. Game theory says OOP should bluff exactly 1 combo for every 2 value combos (bluffs are 1/3 of bets, which gives the caller 2:1 odds, exactly break-even), and IP should call 50% (which makes the bluffs break even). The solver lands on exactly that. A test asserts it: value bets > 98%, bluff share 1/3 ± 0.02, call frequency 50% ± 3%, exploitability < 0.1% of pot.
@@ -71,6 +88,8 @@ docs/core/tree.js     betting tree builder (sizes, raise caps, all-in collapse)
 docs/core/solver.js   range-vs-range CFR / CFR+ / DCFR, best response, inspector
 docs/worker.js        runs the solver off the main thread
 docs/app.js           the visualizer
+docs/tree.html        game-tree explosion page (treeviz.js)
+docs/core/treesize.js public-tree counter: 2-3 players, any street, chance nodes
 bench/                benchmark and figures
 tests/                node --test suite
 ```

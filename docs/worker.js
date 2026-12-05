@@ -26,9 +26,28 @@ function view() {
   };
 }
 
+// probability that play reaches each node under the current average strategies (range-weighted,
+// card removal between the two ranges ignored): used by the tree page to thicken the played lines
+function nodeReach() {
+  const out = new Float32Array(solver.tree.nodes.length);
+  const tot = [0, 1].map((p) => solver.p[p].weight.reduce((a, b) => a + b, 0));
+  const walk = (node, r0, r1) => {
+    const s0 = r0.reduce((a, b) => a + b, 0) / tot[0], s1 = r1.reduce((a, b) => a + b, 0) / tot[1];
+    out[node.id] = s0 * s1;
+    if (node.type !== DECISION) return;
+    const sigma = solver.average(node), nA = node.actions.length, p = node.player, mine = p ? r1 : r0;
+    node.children.forEach((c, a) => {
+      const nr = mine.map((x, h) => x * sigma[h * nA + a]);
+      walk(c, p ? r0 : nr, p ? nr : r1);
+    });
+  };
+  walk(solver.tree.root, Float64Array.from(solver.p[0].weight), Float64Array.from(solver.p[1].weight));
+  return out;
+}
+
 function post(type) {
   const ms = performance.now() - t0;
-  postMessage({ type, t: solver.t, expl: lastExpl, ms, busyMs, ips: solver.t / (busyMs / 1000 || 1), view: view() });
+  postMessage({ type, t: solver.t, expl: lastExpl, ms, busyMs, ips: solver.t / (busyMs / 1000 || 1), view: cfg.reach ? null : view(), reach: cfg.reach ? nodeReach() : undefined });
 }
 
 function loop() {
@@ -55,7 +74,7 @@ onmessage = (e) => {
       const s = m.spot;
       const tree = buildTree(s.tree);
       solver = new Solver({ board: parseBoard(s.board), tree, ranges: [parseRange(s.oop), parseRange(s.ip)], algorithm: m.algorithm });
-      cfg = { watch: !!m.watch, target: m.target ?? 0.2, maxIter: m.maxIter ?? 5000 };
+      cfg = { watch: !!m.watch, target: m.target ?? 0.2, maxIter: m.maxIter ?? 5000, reach: !!m.reach };
       path = []; paused = !!m.paused; running = true; t0 = performance.now(); busyMs = 0;
       lastExpl = solver.exploitability();
       const stats = treeStats(tree);
