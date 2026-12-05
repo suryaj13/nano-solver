@@ -27,3 +27,25 @@ ax.tick_params(axis="y", colors=FG, labelsize=10.5, length=0)
 ax.set_title(f"terminal evaluation, {r['hands'][0]} vs {r['hands'][1]} combos: {t['speedup']:.0f}x faster, identical results", color=FG, fontsize=12, loc="left")
 fig.tight_layout(); fig.savefig("assets/terminals.png", facecolor=BG)
 print("ok")
+
+# banner in the same style as the other repos (profile README)
+def banner(out, size):
+    MUT, GR = "#8b949e", "#30363d"
+    fig = plt.figure(figsize=size, facecolor="#0d1117")
+    fig.text(0.05, 0.72, "nano-solver", fontsize=50, fontweight="bold", color="#e6edf3")
+    fig.text(0.05, 0.56, "watch a computer solve poker", fontsize=21, color=MUT)
+    fig.text(0.05, 0.40, "CFR · CFR+ · discounted CFR · range vs range · card removal", fontsize=13.5, color="#58a6ff", family="DejaVu Sans Mono")
+    d = r["timeToTarget"]["dcfr"]
+    fig.text(0.05, 0.13, f"{d['ms']/1000:.2f}s", fontsize=46, fontweight="bold", color="#3fb950")
+    fig.text(0.235, 0.155, f"to Nash within 0.3% of pot, {r['hands'][0]} vs {r['hands'][1]} combos", fontsize=15, color="#e6edf3")
+    ax = fig.add_axes([0.66, 0.24, 0.30, 0.56]); ax.set_facecolor("#0d1117")
+    for k, pts in r["convergence"].items():
+        x, y = zip(*pts); ax.plot(x, y, color=COL[k], lw=2.2, label=NAME[k])
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.tick_params(labelsize=9, colors=MUT)
+    for s in ax.spines.values(): s.set_color(GR)
+    ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
+    ax.legend(frameon=False, labelcolor="#e6edf3", fontsize=9)
+    fig.text(0.66, 0.07, "exploitability (% pot) vs iterations", fontsize=11, color=MUT)
+    fig.text(0.05, 0.03, "github.com/suryaj13/nano-solver", fontsize=11, color=MUT, family="DejaVu Sans Mono")
+    fig.savefig(out, dpi=100, facecolor="#0d1117"); plt.close(fig)
+banner("assets/banner.png", (12.8, 4.0))
