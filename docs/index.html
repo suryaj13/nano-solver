@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230e3b2c%22/><text x=%228%22 y=%2212.5%22 font-size=%2211%22 text-anchor=%22middle%22 fill=%22%237ee2b8%22>♠</text></svg>">
+<title>nano-solver · watch a computer solve poker</title>
+<meta name="description" content="A CFR poker solver that runs in your browser. Type a river spot and watch the strategy converge to equilibrium, with the EV of every action for every hand.">
+<meta property="og:title" content="nano-solver · watch a computer solve poker">
+<meta property="og:description" content="Counterfactual regret minimization, live in your browser: watch 1,000+ hands find a Nash equilibrium.">
+<meta property="og:image" content="https://raw.githubusercontent.com/suryaj13/nano-solver/main/assets/social_preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root {
+    --bg:#0a0d12; --panel:#11161d; --panel2:#171d26; --line:#252d38; --line2:#323c4a; --fg:#e8eef5; --muted:#8a96a6; --dim:#5b6676;
+    --felt:#0e3b2c; --mint:#7ee2b8; --check:#3fb950; --fold:#4c8dff; --b1:#f2a33a; --b2:#f2643a; --b3:#e5397a; --allin:#a46bff;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:radial-gradient(1200px 600px at 70% -10%, #13261f 0%, var(--bg) 55%) fixed, var(--bg); color:var(--fg);
+    font:13.5px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color:var(--mint); text-decoration:none; }
+  header { display:flex; align-items:center; gap:14px; padding:18px 24px 10px; flex-wrap:wrap; }
+  .logo { width:34px; height:34px; border-radius:9px; background:linear-gradient(135deg,#145c43,#0b2a20); display:grid; place-items:center; color:var(--mint); font-size:19px; box-shadow:0 0 0 1px #1f6b50 inset, 0 6px 20px #0b2a2088; }
+  header h1 { margin:0; font-size:21px; letter-spacing:-.02em; }
+  header h1 span { color:var(--muted); font-weight:500; }
+  header .links { margin-left:auto; display:flex; gap:16px; font-size:13px; }
+  .lede { margin:0 24px 16px; color:var(--muted); max-width:980px; font-size:13.5px; }
+  .lede b { color:var(--fg); font-weight:600; }
+  .app { display:grid; grid-template-columns:330px minmax(0,1fr) 340px; gap:14px; padding:0 24px 24px; }
+  @media (max-width:1300px) { .app { grid-template-columns:320px minmax(0,1fr); } .right { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; } }
+  @media (max-width:860px) { .app { grid-template-columns:1fr; padding:0 12px 18px; } header,.lede { padding-left:12px; padding-right:12px; margin-left:0; } }
+  .card { background:linear-gradient(180deg, #121821, #0f141b); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; box-shadow:0 10px 30px #0006; }
+  .card h2 { margin:0 0 10px; font-size:11.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); font-weight:650; display:flex; align-items:center; gap:8px; }
+  .card h2 .r { margin-left:auto; text-transform:none; letter-spacing:0; font-weight:500; }
+  label.f { display:block; color:var(--muted); font-size:12px; margin:9px 0 4px; }
+  input[type=text], textarea, select { width:100%; background:#0b0f15; border:1px solid var(--line); color:var(--fg); border-radius:9px; padding:8px 10px; font:12.5px var(--mono); outline:none; }
+  input[type=text]:focus, textarea:focus { border-color:#2f8a66; box-shadow:0 0 0 3px #2f8a6622; }
+  textarea { min-height:62px; resize:vertical; line-height:1.45; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+  .presets { display:flex; flex-direction:column; gap:6px; }
+  .preset { text-align:left; background:#0b0f15; border:1px solid var(--line); color:var(--fg); border-radius:10px; padding:8px 10px; cursor:pointer; font:inherit; }
+  .preset small { display:block; color:var(--muted); font-size:11.5px; }
+  .preset.on, .preset:hover { border-color:#2f8a66; background:#0f1d18; }
+  .board { display:flex; gap:6px; margin:8px 0 2px; min-height:58px; }
+  .pc { width:40px; height:56px; border-radius:7px; background:linear-gradient(180deg,#ffffff,#e9edf2); color:#1b1f24; display:flex; flex-direction:column; align-items:center; justify-content:center; font:800 17px/1.05 Inter, system-ui, sans-serif; box-shadow:0 4px 10px #0008, 0 0 0 1px #0002 inset; }
+  .pc.r { color:#d32638; } .pc span { font-size:15px; }
+  .mini { display:grid; grid-template-columns:repeat(13,1fr); gap:1px; margin-top:6px; border-radius:5px; overflow:hidden; width:130px; }
+  .mini i { aspect-ratio:1; background:#141a22; } .mini i.on { background:#2f8a66; }
+  .btns { display:flex; gap:8px; margin-top:12px; }
+  .btn { flex:1; padding:10px; border-radius:10px; border:1px solid var(--line2); background:var(--panel2); color:var(--fg); font:inherit; font-weight:650; cursor:pointer; }
+  .btn.go { background:linear-gradient(180deg,#43c47a,#2ea05f); border-color:#3fb950; color:#04140a; box-shadow:0 6px 18px #2ea05f44; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .err { color:#ff7b72; font-size:12px; margin-top:8px; white-space:pre-wrap; }
+  /* center */
+  .crumbs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:10px; font-size:12.5px; }
+  .crumb { padding:3px 9px; border-radius:999px; background:#0b0f15; border:1px solid var(--line); cursor:pointer; color:var(--muted); }
+  .crumb.cur { color:var(--fg); border-color:var(--line2); }
+  .crumb b { color:var(--fg); font-weight:600; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .act { flex:1 1 120px; min-width:110px; border-radius:11px; border:1px solid var(--line); background:#0b0f15; padding:8px 10px; cursor:pointer; text-align:left; color:var(--fg); font:inherit; position:relative; overflow:hidden; }
+  .act:hover { border-color:var(--line2); }
+  .act .bar { position:absolute; left:0; bottom:0; height:3px; background:var(--c); }
+  .act .nm { font-weight:650; display:flex; align-items:center; gap:6px; } .act .nm i { width:9px; height:9px; border-radius:3px; background:var(--c); display:inline-block; }
+  .act .st { font:12px var(--mono); color:var(--muted); margin-top:2px; } .act .st b { color:var(--fg); font-weight:600; }
+  .who { font:600 11px var(--mono); padding:2px 8px; border-radius:999px; }
+  .who.oop { background:#1b2a44; color:#8fb4ff; } .who.ip { background:#3a2318; color:#ffb48a; }
+  .modes { display:flex; gap:4px; background:#0b0f15; border:1px solid var(--line); border-radius:9px; padding:3px; }
+  .modes button { background:none; border:0; color:var(--muted); font:inherit; font-size:12px; padding:4px 10px; border-radius:6px; cursor:pointer; }
+  .modes button.on { background:var(--panel2); color:var(--fg); }
+  .gridwrap { position:relative; }
+  .grid { display:grid; grid-template-columns:repeat(13, 1fr); gap:3px; user-select:none; }
+  .cell { aspect-ratio: 1 / .86; border-radius:6px; position:relative; overflow:hidden; background:#121820; cursor:pointer; transition:transform .08s; }
+  .cell:hover { transform:scale(1.07); z-index:2; box-shadow:0 6px 18px #000a; outline:1px solid #ffffff55; }
+  .cell.sel { outline:2px solid var(--mint); z-index:3; }
+  .cell .fill { position:absolute; inset:0; }
+  .cell .lb { position:absolute; left:4px; top:2px; font:700 11.5px/1.2 Inter, system-ui, sans-serif; color:#fff; text-shadow:0 1px 2px #000c; }
+  .cell .sub { position:absolute; left:4px; bottom:2px; font:600 9.5px var(--mono); color:#ffffffd0; text-shadow:0 1px 2px #000c; }
+  .cell.out { opacity:.22; } .cell.out .fill { background:#0f141a !important; }
+  .legend { display:flex; flex-wrap:wrap; gap:12px; font-size:12px; color:var(--muted); margin-top:10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  .terminal { padding:40px; text-align:center; color:var(--muted); }
+  .detail table { width:100%; border-collapse:collapse; font:12px var(--mono); }
+  .detail th, .detail td { padding:5px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  .detail th { color:var(--muted); font-weight:500; font-size:11px; }
+  .detail th:first-child, .detail td:first-child { text-align:left; }
+  .sbar i { display:block; height:100%; }
+  .sbar { display:flex; height:9px; width:90px; border-radius:3px; overflow:hidden; background:#0b0f15; }
+  .why { font-size:12.5px; color:#c7d0db; background:#0b0f15; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; }
+  .why b { color:var(--fg); } .why code { font-family:var(--mono); color:var(--mint); }
+  .r.pos { color:#7ee2b8; } .r.neg { color:#ff8f87; }
+  /* right */
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .stat { background:#0b0f15; border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .stat .k { font-size:10.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .stat .v { font:650 19px/1.25 var(--mono); }
+  .stat .v.big { color:var(--mint); }
+  canvas { width:100%; display:block; }
+  .steps { list-style:none; margin:0; padding:0; counter-reset:s; }
+  .steps li { position:relative; padding:7px 0 7px 30px; color:var(--muted); font-size:12.5px; border-bottom:1px dashed #1f2630; }
+  .steps li::before { counter-increment:s; content:counter(s); position:absolute; left:0; top:7px; width:20px; height:20px; border-radius:6px; background:#0b0f15; border:1px solid var(--line); display:grid; place-items:center; font:600 11px var(--mono); color:var(--muted); }
+  .steps li.on { color:var(--fg); } .steps li.on::before { background:#123a2b; border-color:#2f8a66; color:var(--mint); }
+  .steps li b { color:var(--fg); font-weight:600; }
+  .note { color:var(--muted); font-size:11.5px; margin-top:8px; }
+  .pill { font:600 11px var(--mono); padding:2px 8px; border-radius:999px; background:#123a2b; color:var(--mint); }
+  .pill.warn { background:#3a2a12; color:#f2a33a; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">♠</div>
+  <h1>nano-solver <span>· watch a computer solve poker</span></h1>
+  <div class="links"><a href="https://github.com/suryaj13/nano-solver#how-it-works">how it works</a><a href="https://github.com/suryaj13/nano-solver">GitHub ↗</a></div>
+</header>
+<p class="lede">Chess engines search a tree where everyone sees everything. Poker can't be searched that way: you don't know your opponent's cards, so you have to play your <b>whole range</b> at once and stay unexploitable. This page runs <b>counterfactual regret minimization</b> in a Web Worker <b>on your machine</b>. Type a river spot and watch over a thousand hands negotiate their way to a Nash equilibrium. Every cell is a hand class, every color an action, and every number is computed live.</p>
+
+<div class="app">
+  <aside>
+    <div class="card">
+      <h2>spot</h2>
+      <div class="presets" id="presets"></div>
+      <label class="f">board (river)</label>
+      <input type="text" id="board" spellcheck="false">
+      <div class="board" id="boardview"></div>
+      <label class="f">OOP range (acts first)</label>
+      <textarea id="oop" spellcheck="false"></textarea>
+      <div class="mini" id="mini-oop"></div>
+      <label class="f">IP range</label>
+      <textarea id="ip" spellcheck="false"></textarea>
+      <div class="mini" id="mini-ip"></div>
+      <div class="row2">
+        <div><label class="f">pot</label><input type="text" id="pot"></div>
+        <div><label class="f">effective stack</label><input type="text" id="stack"></div>
+      </div>
+      <div class="row3">
+        <div><label class="f">OOP bets % pot</label><input type="text" id="oopBets"></div>
+        <div><label class="f">IP bets % pot</label><input type="text" id="ipBets"></div>
+        <div><label class="f">raises % pot</label><input type="text" id="raises"></div>
+      </div>
+      <div class="row3">
+        <div><label class="f">max raises</label><input type="text" id="maxRaises"></div>
+        <div><label class="f">all-in option</label><select id="allIn"><option value="1">yes</option><option value="0">no</option></select></div>
+        <div><label class="f">algorithm</label><select id="alg"><option value="dcfr">DCFR</option><option value="cfr+">CFR+</option><option value="cfr">CFR</option></select></div>
+      </div>
+      <div class="row2">
+        <div><label class="f">stop at exploitability</label><select id="target"><option value="1">1% pot</option><option value="0.3" selected>0.3% pot</option><option value="0.1">0.1% pot</option><option value="0.02">0.02% pot</option></select></div>
+        <div><label class="f">pace</label><select id="pace"><option value="watch">watch it learn</option><option value="fast">full speed</option></select></div>
+      </div>
+      <div class="btns"><button class="btn go" id="solve">▶ solve</button><button class="btn" id="pause" disabled>pause</button><button class="btn" id="step" disabled title="one CFR iteration">step</button></div>
+      <div class="err" id="err"></div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="card">
+      <h2>strategy <span id="whohdr"></span>
+        <span class="r"><div class="modes" id="modes"><button data-m="strategy" class="on">strategy</button><button data-m="ev">EV</button><button data-m="equity">equity</button><button data-m="regret">regret</button></div></span></h2>
+      <div class="crumbs" id="crumbs"></div>
+      <div class="actions" id="actions"></div>
+      <div class="gridwrap"><div class="grid" id="grid"></div></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="card detail">
+      <h2>inside one decision <span class="r" id="detailhdr"></span></h2>
+      <div class="why" id="why">Hover or click a cell to see how each hand decides: the EV of every action, its equity, and the <b>regrets</b> driving the strategy.</div>
+      <div id="detail"></div>
+    </div>
+  </main>
+
+  <div class="right">
+    <div class="card">
+      <h2>solve <span class="r" id="status"><span class="pill warn">idle</span></span></h2>
+      <div class="stats">
+        <div class="stat"><div class="k">iterations</div><div class="v" id="s-it">0</div></div>
+        <div class="stat"><div class="k">exploitability</div><div class="v big" id="s-ex">–</div></div>
+        <div class="stat"><div class="k">iter / sec</div><div class="v" id="s-ips">–</div></div>
+        <div class="stat"><div class="k">solve time</div><div class="v" id="s-ms">–</div></div>
+        <div class="stat"><div class="k">info sets</div><div class="v" id="s-is">–</div></div>
+        <div class="stat"><div class="k">hand matchups</div><div class="v" id="s-pairs">–</div></div>
+      </div>
+      <div class="note">Exploitability is how much a perfect opponent could win against this strategy, in % of the pot. Zero means Nash equilibrium.</div>
+    </div>
+    <div class="card">
+      <h2>convergence <span class="r note" style="margin:0">log scale</span></h2>
+      <canvas id="chart" height="190"></canvas>
+    </div>
+    <div class="card">
+      <h2>how it solves</h2>
+      <ol class="steps" id="steps">
+        <li data-s="0"><b>Build the game tree.</b> Every legal sequence of checks, bets, raises, calls and folds. <span id="treeinfo"></span></li>
+        <li data-s="1"><b>Start knowing nothing.</b> Every hand plays every action with equal probability.</li>
+        <li data-s="2"><b>Play the whole tree against itself.</b> For every hand, compute the EV of each action against the opponent's current range, with card removal exact.</li>
+        <li data-s="2"><b>Measure regret.</b> Regret = EV(action) − EV(what I actually did). Big positive regret means "I should do that more".</li>
+        <li data-s="2"><b>Regret matching.</b> Next iteration, play each action in proportion to its positive regret. Repeat thousands of times.</li>
+        <li data-s="3"><b>Average → equilibrium.</b> The <i>average</i> strategy converges to a Nash equilibrium. Exploitability proves how close it is.</li>
+      </ol>
+    </div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
