@@ -68,7 +68,7 @@ function dur(ms) {
 
 // ------------------------------------------------------------------------------ stats ----
 let current = null;
-function update() {
+let update = function () {
   const cfg = config();
   const counter = makeCounter(cfg), c = counter.count();
   current = { cfg, counter, c };
@@ -92,7 +92,7 @@ function update() {
   else if (!solving) $("solvestat").textContent = "";
   reach = null;
   draw(true);
-}
+};
 
 function multTable() {
   const base = { street: 1 };
@@ -112,6 +112,18 @@ function multTable() {
 // ------------------------------------------------------------------------------ drawing ----
 const cv = $("tree"), ctx = cv.getContext("2d");
 let layout = null, reveal = 0, animStart = 0, reach = null, hover = null;
+const view = { k: 1, x: 0, y: 0 }; // zoom and pan, in canvas pixels
+function fitCanvas() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+// everything is laid out on a circle that fits the shorter side; u scales strokes and type
+function geo() {
+  const W = cv.width, H = cv.height, m = Math.min(W, H), u = m / 1400;
+  const R = m / 2 - 64 * u, r0 = 18 * u;
+  // on a wide stage the tree sits right of centre so the headline count has room
+  return { W, H, cx: W / H > 1.35 ? W * 0.56 : W / 2, cy: H / 2 - 22 * u, R, r0, u, ring: (R - r0) / Math.max(1, layout.maxDepth) };
+}
 
 function buildLayout() {
   const { counter, cfg } = current;
@@ -157,100 +169,132 @@ function nodeColor(n) {
   return "#5b4a1f";
 }
 
+let counterFrom = 1, counterShown = 1;
 function draw(rebuild) {
-  if (rebuild) { layout = buildLayout(); animStart = performance.now(); reveal = 0; attachSolverIds(); }
+  if (rebuild) {
+    counterFrom = counterShown; counterShown = current.c.decisions;
+    fitCanvas(); layout = buildLayout(); animStart = performance.now(); reveal = 0; attachSolverIds();
+  }
   cancelAnimationFrame(draw._raf);
   const frame = () => {
     const el = performance.now() - animStart;
     reveal = Math.min(layout.maxDepth + 1, (el / 2200) * (layout.maxDepth + 1));
     paint();
-    const total = current.c.decisions, shown = total * Math.min(1, Math.pow(reveal / (layout.maxDepth + 1), 3));
+    const total = current.c.decisions, t = Math.min(1, el / 1500), e = 1 - Math.pow(1 - t, 3);
+    const from = Math.max(1, counterFrom), shown = t >= 1 ? total : Math.exp(Math.log(from) + (Math.log(Math.max(1, total)) - Math.log(from)) * e);
     $("ov-n").textContent = big(shown);
-    $("ov-k").textContent = `decision nodes · ${state.players === 2 ? "heads-up" : "3-way"} from the ${STREETS[state.street]}`;
+    $("ov-k").textContent = `decisions a solver must hold a strategy for, ${state.players === 2 ? "heads-up" : "three players"}, starting on the ${STREETS[state.street]}`;
     if (reveal < layout.maxDepth + 1) draw._raf = requestAnimationFrame(frame);
   };
   frame();
 }
 
 function paint() {
-  const W = cv.width, cx = W / 2, cy = W / 2, R = W / 2 - 24, r0 = 18;
-  const ring = (R - r0) / Math.max(1, layout.maxDepth);
+  const { W, H, cx, cy, R, r0, ring, u } = geo();
   const pos = (n) => { const r = r0 + n.depth * ring; return [cx + Math.cos(n.a) * r, cy + Math.sin(n.a) * r]; };
-  ctx.clearRect(0, 0, W, W);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(view.k, 0, 0, view.k, view.x, view.y);
+  // depth rings: one faint circle per action, so distance from the centre reads as "how deep"
+  ctx.lineWidth = 1 * u; ctx.strokeStyle = "rgba(255,255,255,0.035)";
+  for (let d = 1; d <= layout.maxDepth; d++) { ctx.beginPath(); ctx.arc(cx, cy, r0 + d * ring, 0, 7); ctx.stroke(); }
   // collapsed mass first (beneath everything)
   for (const n of layout.nodes) {
     if (n.type !== COLLAPSED || n.depth > reveal) continue;
     const rIn = r0 + (n.depth - 0.5) * ring, alpha = Math.min(1, reveal - n.depth + 0.6);
     const g = ctx.createRadialGradient(cx, cy, rIn, cx, cy, R);
-    g.addColorStop(0, `rgba(255,212,121,${0.16 * alpha})`); g.addColorStop(1, `rgba(110,168,255,${0.05 * alpha})`);
+    g.addColorStop(0, `rgba(255,212,121,${0.2 * alpha})`); g.addColorStop(1, `rgba(110,168,255,${0.04 * alpha})`);
     ctx.beginPath(); ctx.arc(cx, cy, R, n.a0, n.a1); ctx.arc(cx, cy, rIn, n.a1, n.a0, true); ctx.closePath(); ctx.fillStyle = g; ctx.fill();
     // one faint ray per hidden card (capped)
     const [px, py] = pos(n.parent);
     const rays = Math.min(n.hidden, 240), span = n.a1 - n.a0;
-    ctx.strokeStyle = `rgba(255,212,121,${0.35 * alpha})`; ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(255,212,121,${0.3 * alpha})`; ctx.lineWidth = 1 * u;
     ctx.beginPath();
     for (let k = 0; k < rays; k++) { const a = n.a0 + span * (k + 0.5) / rays; ctx.moveTo(px, py); ctx.lineTo(cx + Math.cos(a) * (rIn + ring * 0.6), cy + Math.sin(a) * (rIn + ring * 0.6)); }
     ctx.stroke();
   }
-  // edges
-  for (const n of layout.nodes) {
+  // edges: a soft additive halo near the root, then the lines themselves
+  ctx.lineCap = "round";
+  for (const pass of [0, 1]) for (const n of layout.nodes) {
     if (!n.parent || n.type === COLLAPSED || n.depth > reveal) continue;
+    if (pass === 0 && n.depth > 4 && !reach) continue; // the soft halo only where there is room for it
+    ctx.globalCompositeOperation = pass === 0 ? "lighter" : "source-over";
     const t = Math.min(1, reveal - n.depth + 1);
     const [x1, y1] = pos(n.parent), [x2, y2] = pos(n);
     const rp = r0 + n.parent.depth * ring;
     const mx = cx + Math.cos(n.a) * rp, my = cy + Math.sin(n.a) * rp; // elbow: swing out along the parent ring, then go radial
-    let alpha = 0.55, width = n.depth < 4 ? 2 : 1.2;
-    if (reach && n.sid != null) { const p = reach[n.sid]; alpha = 0.06 + 0.94 * Math.sqrt(p); width = 0.6 + 7 * Math.sqrt(p); }
-    else if (reach) alpha = 0.15;
-    ctx.strokeStyle = hexA(nodeColor(n.parent.type === DEC ? n.parent : n), alpha * t);
-    ctx.lineWidth = width;
+    let alpha = Math.max(0.42, 0.85 - n.depth * 0.06), width = Math.max(0.9, 4.2 - n.depth * 0.6);
+    if (reach && n.sid != null) { const p = reach[n.sid]; alpha = 0.05 + 0.95 * Math.sqrt(p); width = 0.6 + 9 * Math.sqrt(p); }
+    else if (reach) alpha = 0.12;
+    ctx.strokeStyle = hexA(nodeColor(n.parent.type === DEC ? n.parent : n), (pass === 0 ? 0.13 : alpha) * t);
+    ctx.lineWidth = (pass === 0 ? width * 4.5 : width) * u;
     ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t); ctx.stroke();
   }
+  ctx.globalCompositeOperation = "source-over";
   // nodes
   for (const n of layout.nodes) {
     if (n.type === COLLAPSED || n.depth > reveal - 0.3) continue;
     const [x, y] = pos(n);
-    let r = n.type === DEC ? (n.depth < 3 ? 6 : 3.4) : n.type === CHANCE ? 5 : 2.4;
+    let r = (n.type === DEC ? (n.depth < 3 ? 7 : 3.6) : n.type === CHANCE ? 5.5 : 2.6) * u;
     let a = 1;
-    if (reach && n.sid != null) { a = 0.25 + 0.75 * Math.sqrt(reach[n.sid]); r *= 0.7 + 0.6 * Math.sqrt(reach[n.sid]); }
+    if (reach && n.sid != null) { a = 0.25 + 0.75 * Math.sqrt(reach[n.sid]); r *= 0.7 + 0.7 * Math.sqrt(reach[n.sid]); }
+    if (n.type === DEC && n.depth < 4) { ctx.fillStyle = hexA(nodeColor(n), 0.16 * a); ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, 7); ctx.fill(); }
     ctx.fillStyle = hexA(nodeColor(n), a);
     ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
-    if (n === hover) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); }
+    if (n === hover) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 * u; ctx.stroke(); }
   }
   // labels on collapsed wedges + chance fans
-  ctx.font = "600 19px Inter, system-ui"; ctx.textAlign = "center";
+  const f1 = `600 ${19 * u}px "IBM Plex Sans", system-ui`, f2 = `400 ${16 * u}px "IBM Plex Sans", system-ui`;
+  ctx.textAlign = "center";
   for (const n of layout.nodes) {
     if (n.type !== COLLAPSED || n.depth > reveal || n.a1 - n.a0 < 0.1 || n.depth > 3) continue;
-    const r = Math.min(R - 30, r0 + (n.depth + 1.2) * ring), x = cx + Math.cos(n.a) * r, y = cy + Math.sin(n.a) * r;
-    ctx.fillStyle = "#ffd479"; ctx.fillText(`+${big(n.hidden)} more ${n.hidden > 1 ? STREETS[n.street] + " cards" : "branch"}`, x, y);
-    ctx.fillStyle = "#8a96a6"; ctx.font = "500 16px Inter, system-ui"; ctx.fillText(`${big(n.decisions)} decisions not drawn`, x, y + 22); ctx.font = "600 19px Inter, system-ui";
+    const r = Math.min(R - 30 * u, r0 + (n.depth + 1.2) * ring), x = cx + Math.cos(n.a) * r, y = cy + Math.sin(n.a) * r;
+    ctx.font = f1; ctx.fillStyle = "#ffd479"; ctx.fillText(`+${big(n.hidden)} more ${n.hidden > 1 ? STREETS[n.street] + " cards" : "branch"}`, x, y);
+    ctx.font = f2; ctx.fillStyle = "#a3a3a3"; ctx.fillText(`${big(n.decisions)} decisions not drawn`, x, y + 22 * u);
   }
   // root
-  ctx.fillStyle = "#e8eef5"; ctx.beginPath(); ctx.arc(cx, cy, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.beginPath(); ctx.arc(cx, cy, 20 * u, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f5f5f5"; ctx.beginPath(); ctx.arc(cx, cy, 9 * u, 0, 7); ctx.fill();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${Math.max(0, Math.min(1, a)).toFixed(3)})`; }
 
-// hover
+// hover, zoom (wheel) and pan (drag); double-click resets the view
+const toCanvas = (e) => { const r = cv.getBoundingClientRect(), k = cv.width / r.width; return [((e.clientX - r.left) * k - view.x) / view.k, ((e.clientY - r.top) * k - view.y) / view.k, k]; };
+let drag = null;
+cv.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; cv.style.cursor = "grabbing"; });
+window.addEventListener("mouseup", () => { drag = null; cv.style.cursor = ""; });
+cv.addEventListener("wheel", (e) => {
+  if (!layout) return;
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), k = cv.width / r.width, px = (e.clientX - r.left) * k, py = (e.clientY - r.top) * k;
+  const z = Math.max(1, Math.min(12, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.x = px - ((px - view.x) / view.k) * z; view.y = py - ((py - view.y) / view.k) * z; view.k = z;
+  if (z === 1) { view.x = 0; view.y = 0; }
+  paint();
+}, { passive: false });
+cv.addEventListener("dblclick", () => { view.k = 1; view.x = 0; view.y = 0; paint(); });
 cv.addEventListener("mousemove", (e) => {
   if (!layout) return;
-  const r = cv.getBoundingClientRect(), k = cv.width / r.width, x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k;
-  const W = cv.width, cx = W / 2, R = W / 2 - 24, r0 = 18, ring = (R - r0) / Math.max(1, layout.maxDepth);
-  let best = null, bd = 14 * k;
+  if (drag) { const k = cv.width / cv.getBoundingClientRect().width; view.x = drag.vx + (e.clientX - drag.x) * k; view.y = drag.vy + (e.clientY - drag.y) * k; paint(); return; }
+  const [x, y, k] = toCanvas(e), { cx, cy, r0, ring } = geo();
+  let best = null, bd = (14 * k) / view.k;
   for (const n of layout.nodes) {
     if (n.type === COLLAPSED) continue;
-    const rr = r0 + n.depth * ring, px = cx + Math.cos(n.a) * rr, py = cx + Math.sin(n.a) * rr, d = Math.hypot(px - x, py - y);
+    const rr = r0 + n.depth * ring, px = cx + Math.cos(n.a) * rr, py = cy + Math.sin(n.a) * rr, d = Math.hypot(px - x, py - y);
     if (d < bd) { bd = d; best = n; }
   }
   if (best !== hover) { hover = best; paint(); }
   const tip = $("tip");
   if (!best) { tip.style.display = "none"; return; }
   const seq = []; for (let n = best; n.parent; n = n.parent) seq.unshift(n.label);
-  const what = best.type === DEC ? `player ${state.players === 2 ? (best.player === 0 ? 1 : 2) : best.player + 1} to act · ${best.labels.length} options` : best.type === CHANCE ? `deal the ${STREETS[best.street]}: ${best.K.toLocaleString()} possible cards` : best.type === FOLD ? "someone folds: hand over" : best.runout ? "all-in: the cards just run out" : "showdown";
-  tip.innerHTML = `<div style="color:#e8eef5">${seq.length ? seq.join(" → ") : "start of the " + STREETS[state.street]}</div><div style="color:#8a96a6;margin-top:3px">${what}</div>${best.type === DEC || best.type === CHANCE ? `<div style="color:#ffd479;margin-top:3px">${big(best.w)} ways the hand can end below here</div>` : ""}${reach && best.sid != null ? `<div style="color:#7ee2b8;margin-top:3px">reached ${(reach[best.sid] * 100).toFixed(2)}% of the time at equilibrium</div>` : ""}`;
+  const what = best.type === DEC ? `player ${state.players === 2 ? (best.player === 0 ? 1 : 2) : best.player + 1} to act, ${best.labels.length} options` : best.type === CHANCE ? `deal the ${STREETS[best.street]}: ${best.K.toLocaleString()} possible cards` : best.type === FOLD ? "someone folds: hand over" : best.runout ? "all-in: the cards just run out" : "showdown";
+  tip.innerHTML = `<div style="color:#f5f5f5">${seq.length ? seq.join(" → ") : "start of the " + STREETS[state.street]}</div><div style="color:#a3a3a3;margin-top:3px">${what}</div>${best.type === DEC || best.type === CHANCE ? `<div style="color:#ffd479;margin-top:3px">${big(best.w)} ways the hand can end below here</div>` : ""}${reach && best.sid != null ? `<div style="color:#7ee2b8;margin-top:3px">reached ${(reach[best.sid] * 100).toFixed(2)}% of the time at equilibrium</div>` : ""}`;
   const box = cv.parentElement.getBoundingClientRect();
   tip.style.display = "block"; tip.style.left = Math.min(e.clientX - box.left + 14, box.width - 310) + "px"; tip.style.top = (e.clientY - box.top + 14) + "px";
 });
 cv.addEventListener("mouseleave", () => { hover = null; $("tip").style.display = "none"; if (layout) paint(); });
+window.addEventListener("resize", () => { if (layout) { fitCanvas(); paint(); } });
 
 // ------------------------------------------------------------------------------ solving ----
 let worker = null, solving = false, solverTree = null;
@@ -294,4 +338,36 @@ $("solve").onclick = () => {
     spot: { board: BOARD, oop: RANGES.oop, ip: RANGES.ip, tree: { pot: cfg.pot, stack: cfg.stack, oopBets: bets, ipBets: bets, raises: cfg.raises, maxRaises: cfg.maxRaises, allIn: true } } });
 };
 
+// The explosion in five steps. Each one keeps your bet sizes and changes only where the game starts
+// (and, last, how many players there are).
+const STAGES = [
+  { players: 2, street: 3, name: "river" }, { players: 2, street: 2, name: "turn" }, { players: 2, street: 1, name: "flop" },
+  { players: 2, street: 0, name: "preflop" }, { players: 3, street: 0, name: "three players" },
+];
+let playing = null;
+function setStage(i) {
+  const st = STAGES[i];
+  state.players = st.players; state.street = st.street;
+  for (const id of ["players", "street"]) $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v === state[id]));
+  view.k = 1; view.x = 0; view.y = 0;
+  update();
+}
+function renderStages() {
+  const at = STAGES.findIndex((s) => s.players === state.players && s.street === state.street);
+  $("stages").innerHTML = STAGES.map((s, i) => `<button data-i="${i}" class="${i === at ? "on" : ""}" aria-pressed="${i === at}"><b>${s.name}</b><span>${big(treeSize(config(s)).decisions)}</span></button>`).join("");
+}
+$("stages").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; stopPlay(); setStage(+b.dataset.i); };
+function stopPlay() { clearTimeout(playing); playing = null; $("play").textContent = "Play the explosion"; }
+$("play").onclick = () => {
+  if (playing) return stopPlay();
+  $("play").textContent = "Stop";
+  const step = (i) => { setStage(i); playing = i + 1 < STAGES.length ? setTimeout(() => step(i + 1), 3400) : (stopPlay(), null); };
+  step(0);
+};
+$("controls").addEventListener("pointerdown", () => playing && stopPlay());
+const baseUpdate = update;
+update = function () { baseUpdate(); renderStages(); };
+
 update();
+// first visit: run the explosion once, unless the visitor asked for less motion
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setTimeout(() => { if (!playing && state.street === 3 && state.players === 2) $("play").click(); }, 900);
